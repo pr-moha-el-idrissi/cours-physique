@@ -1,0 +1,46 @@
+name: Assemble uploaded PDF parts
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.pdf-parts/**'
+permissions:
+  contents: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify original PDF files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          expected = {
+              'beamer-rayonnements.pdf': ('ba13344005d25c357416f8642be2a77bdca16dc1', 3376111),
+              'cours-structure-atome-rayonnements.pdf': ('e68f624eef3c51e26ae86b5ef7d5ccad86a8b181', 3618808),
+              'cours-electricite-1.pdf': ('c9f7c47c347235b624f0dd43f258c0a4d777af2b', 9232771),
+              'examens-electromagnetisme-smp.pdf': ('1eb2474627996df14af27255468938409fd8630c', 13137141),
+          }
+          source = Path('.pdf-parts')
+          dest = Path('ressources/collection-2026')
+          dest.mkdir(parents=True, exist_ok=True)
+          for name, (sha, size) in expected.items():
+              parts = sorted((source / name).glob('part-*'))
+              if not parts:
+                  continue
+              data = b''.join(p.read_bytes() for p in parts)
+              digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
+              if len(data) != size or digest != sha or not data.startswith(b'%PDF-'):
+                  raise ValueError(f'Integrity check failed: {name}')
+              (dest / name).write_bytes(data)
+              print(f'Verified {name}')
+          PY
+          git add ressources/collection-2026/
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Assembler les PDF originaux et vérifier leur intégrité"
+          git push origin HEAD:main
